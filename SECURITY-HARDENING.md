@@ -1,8 +1,8 @@
 # Security hardening and deployment boundary
 
-This repository is a portfolio demonstration. Do not use it to store real customer or employee tickets until the controls below have been implemented and independently tested.
+This repository is a portfolio demonstration. Do not use it to store real customer or employee tickets until the hosting and operational requirements below are satisfied.
 
-## Controls present in the current application
+## Implemented in the application
 
 - Password hashing with bcrypt.
 - Session ID regeneration after login and registration.
@@ -11,33 +11,29 @@ This repository is a portfolio demonstration. Do not use it to store real custom
 - Role checks refreshed from the database.
 - Parameterized SQLite queries and input validation on ticket operations.
 - HttpOnly session cookies with SameSite=Lax and Secure in production.
+- Synchronizer-token CSRF protection on state-changing API routes. Tokens are stored in the server-side session and sent in the X-CSRF-Token header.
+- Same-origin validation when an Origin header is supplied.
+- SQLite-backed Express session storage rather than the default in-memory MemoryStore.
+- Automated tests for missing CSRF tokens, cross-origin requests, session persistence in SQLite, and ticket authorization.
 
-## Remaining production gates
+## Hosting limitations that remain
 
-### 1. CSRF and request-origin validation
+The connected Render service is currently on the Free plan. Its local filesystem is ephemeral. Although the app now stores sessions in SQLite rather than process memory, those sessions are only durable to the extent that the underlying SQLite file is durable. On the current Free-plan deployment, do not rely on the database or sessions surviving restarts, redeploys, or host changes.
 
-SameSite=Lax is a useful browser mitigation, not a complete CSRF design. Before accepting real user data, implement a synchronizer token or a strict same-origin policy for every state-changing route. Cover login, registration, logout, bootstrap, ticket creation, comments, role changes, and ticket updates. Add tests proving cross-origin requests are rejected and legitimate same-origin requests still work.
+Before real use, attach a supported persistent disk and set DB_FILE to a verified path on it, or migrate the application data and session storage to a managed database. Keep the SQLite deployment single-instance. A multi-instance deployment needs a shared database and compatible shared session store.
 
-### 2. Session storage
-
-The default express-session MemoryStore is not suitable for production. Select a maintained persistent session store compatible with the deployment platform, configure expiration and cleanup, and verify that sessions survive a process restart as intended. Do not run multiple instances with independent in-memory sessions.
-
-### 3. Deployment and secrets
+## Required operational controls before real user data
 
 - Set a long, random SESSION_SECRET outside source control.
 - Remove ADMIN_BOOTSTRAP_TOKEN after the one-time administrator bootstrap.
 - Keep Resend credentials in server-side environment variables.
-- Use HTTPS and verify proxy trust settings against the actual hosting topology.
-- Confirm SQLite persistence and backup behavior on the hosting platform before relying on stored tickets.
-
-### 4. Data and operational controls
-
-- Define who can access ticket descriptions and comments.
+- Confirm HTTPS and proxy trust settings against the actual hosting topology.
 - Establish backup, restore, retention, and deletion procedures.
-- Avoid sending sensitive ticket contents to email notifications.
-- Add structured audit events for privileged actions.
-- Add platform-level monitoring and alerting for repeated authentication failures.
+- Define who can access ticket descriptions and comments.
+- Avoid sending sensitive ticket contents in email notifications; current notification templates include ticket details and should be reviewed before production.
+- Add structured audit events for privileged actions and monitoring for repeated authentication failures.
+- Perform a restore test and verify the persistent database path before relying on stored tickets.
 
-## Release verification record
+## Release verification
 
-For each future security change, record the commit, test command, test result, and deployment verification. A documented recommendation is not evidence that the control has been implemented. The application remains a demo until the production gates above are closed.
+Run npm ci, npm test, and npm run lint. Record the commit and test run. A passing automated suite does not prove that Render storage is durable or that the live deployment is configured safely. The application remains a demo on the current Free-plan host.
