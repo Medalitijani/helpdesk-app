@@ -198,7 +198,7 @@ Access rules are enforced on the server. Hiding a button in the interface is nev
 
 ## Database
 
-Seven tables: `users`, `categories`, `tickets`, `comments`, `ticket_history`, `sessions`, and the indexes on the most queried columns.
+Seven tables: `users`, `categories`, `tickets`, `comments`, `ticket_history`, `sessions`, and `audit_events`, with supporting indexes.
 
 The canonical database definition is maintained in [`src/sql/schema.sql`](src/sql/schema.sql). It defines users, categories, tickets, comments, ticket history, server-side sessions, and supporting indexes.
 
@@ -207,6 +207,8 @@ The canonical database definition is maintained in [`src/sql/schema.sql`](src/sq
 - **Passwords** are hashed with bcrypt, 12 salt rounds. They are never stored or returned in plain text.
 - **Sessions** are regenerated at login to prevent session fixation. Session records are stored by the custom SQLite session store. Cookies are `HttpOnly`, `SameSite=Lax`, and `Secure` in production, with an 8-hour lifetime.
 - **CSRF**: every state-changing API request requires a session-bound synchronizer token in the `X-CSRF-Token` header. A supplied cross-origin `Origin` is rejected.
+- **Audit trail**: administrator bootstrap and user-role changes are recorded in `audit_events` within the same database transaction as the privilege change.
+- **Email privacy**: notifications identify the ticket and ask recipients to sign in; ticket descriptions and comment bodies are not included in notification emails.
 - **SQL injection:** every query uses bound parameters. User input is never concatenated into SQL.
 - **Authorisation** is checked on the server for every route. A user can never read or change another user's ticket.
 - **Input validation** on all write routes: lengths, allowed values for status and priority, and existence checks for foreign keys.
