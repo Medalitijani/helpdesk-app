@@ -21,7 +21,7 @@ afterAll(() => {
 });
 
 beforeEach(() => {
-  db.exec("DELETE FROM sessions; DELETE FROM ticket_history; DELETE FROM comments; DELETE FROM tickets; DELETE FROM users;");
+  db.exec("DELETE FROM sessions; DELETE FROM audit_events; DELETE FROM ticket_history; DELETE FROM comments; DELETE FROM tickets; DELETE FROM users;");
 });
 
 async function registerAgent(name, email, { admin = false } = {}) {
@@ -110,6 +110,7 @@ describe("Tickets and access rules", () => {
     const res = await csrfRequest(admin, "patch", "/api/users/" + user.id + "/role", { role: "technician" });
     expect(res.status).toBe(200);
     expect(db.prepare("SELECT role FROM users WHERE id = ?").get(user.id).role).toBe("technician");
+    expect(db.prepare("SELECT action FROM audit_events WHERE target_user_id = ?").get(user.id).action).toBe("user.role_changed");
   });
 
   test("a normal user cannot update a ticket", async () => {
