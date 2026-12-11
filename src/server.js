@@ -2,6 +2,7 @@ require("dotenv").config();
 
 const path = require("path");
 const crypto = require("crypto");
+const { URL } = require("url");
 const express = require("express");
 const session = require("express-session");
 const SQLiteSessionStore = require("./session-store");
