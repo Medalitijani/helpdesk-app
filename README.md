@@ -213,7 +213,17 @@ The canonical database definition is maintained in [`src/sql/schema.sql`](src/sq
 - **CSV export** neutralises spreadsheet formulas (values starting with `=`, `+`, `-` or `@`).
 - **Error messages** are generic. Internal details are logged on the server only.
 
-## Tests
+## Tests and continuous integration
+
+Run the automated suite locally:
+
+```bash
+npm ci
+npm test
+npm run lint
+```
+
+A GitHub Actions workflow runs the test suite and ESLint on pushes and pull requests targeting `main`. It installs dependencies from the lockfile using Node.js 22.
 
 ```bash
 npm test
@@ -230,7 +240,7 @@ npm run format    # Prettier
 
 ## Known limitations and next steps
 
-- **CSRF protection:** the `SameSite=Lax` cookie limits cross-site request forgery, but a dedicated CSRF token is not implemented.
+- **CSRF protection:** the `SameSite=Lax` cookie provides a browser-level mitigation, but a dedicated CSRF token or strict same-origin request validation is not implemented. Treat this as a required hardening item before handling real user data.
 - **Administrator bootstrap:** public registration never grants admin privileges. The first admin must be provisioned with the private `ADMIN_BOOTSTRAP_TOKEN` while signed in; bootstrap is refused once an admin exists. Protect and remove the token after setup.
 - **Session persistence:** the default `express-session` MemoryStore is used. It is intended for development, loses sessions on restart, and must be replaced for production.
 - **Database:** SQLite suits a single-server demo. A production deployment with several instances would need PostgreSQL.
