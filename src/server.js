@@ -230,7 +230,10 @@ app.post("/api/auth/bootstrap-admin", requireAuth, authLimiter, (req, res) => {
 
     const result = db.prepare("UPDATE users SET role = 'admin' WHERE id = ? AND role = 'user'")
       .run(req.session.user.id);
-    return result.changes === 1;
+    if (result.changes !== 1) return false;
+    db.prepare("INSERT INTO audit_events (actor_user_id, action, target_user_id, details) VALUES (?, ?, ?, ?)")
+      .run(req.session.user.id, "admin.bootstrap_completed", req.session.user.id, JSON.stringify({ role: "admin" }));
+    return true;
   });
   const promoted = promoteFirstAdmin.immediate();
 
@@ -239,8 +242,6 @@ app.post("/api/auth/bootstrap-admin", requireAuth, authLimiter, (req, res) => {
   }
 
   req.session.user.role = "admin";
-  db.prepare("INSERT INTO audit_events (actor_user_id, action, target_user_id, details) VALUES (?, ?, ?, ?)")
-    .run(req.session.user.id, "admin.bootstrap_completed", req.session.user.id, JSON.stringify({ role: "admin" }));
   res.json({ message: "Administrator access enabled for this account.", user: req.session.user });
 });
 
@@ -312,9 +313,12 @@ app.patch("/api/users/:id/role", requireAuth, requireAdmin, (req, res) => {
     return res.status(404).json({ error: "User not found." });
   }
 
-  db.prepare("UPDATE users SET role = ? WHERE id = ?").run(role, userId);
-  db.prepare("INSERT INTO audit_events (actor_user_id, action, target_user_id, details) VALUES (?, ?, ?, ?)")
-    .run(req.session.user.id, "user.role_changed", userId, JSON.stringify({ role }));
+  const updateRole = db.transaction(() => {
+    db.prepare("UPDATE users SET role = ? WHERE id = ?").run(role, userId);
+    db.prepare("INSERT INTO audit_events (actor_user_id, action, target_user_id, details) VALUES (?, ?, ?, ?)")
+      .run(req.session.user.id, "user.role_changed", userId, JSON.stringify({ role }));
+  });
+  updateRole();
 
   res.json({
     message: "User role updated successfully.",
@@ -849,7 +853,7 @@ app.post("/api/tickets/:id/comments", requireAuth, (req, res) => {
 
   // Notify the other side of the conversation; never email the author.
   const ticketInfo = db.prepare(
-    `SELECT t.id, t.title, t.created_by, t.assigned_to,
+    `SELECT t.id, t.created_by, t.assigned_to,
             owner.name AS owner_name, owner.email AS owner_email
      FROM tickets t JOIN users owner ON owner.id = t.created_by
      WHERE t.id = ?`,
