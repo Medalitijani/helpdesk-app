@@ -14,7 +14,9 @@ This repository is a portfolio demonstration. Do not use it to store real custom
 - Synchronizer-token CSRF protection on state-changing API routes. Tokens are stored in the server-side session and sent in the X-CSRF-Token header.
 - Same-origin validation when an Origin header is supplied.
 - SQLite-backed Express session storage rather than the default in-memory MemoryStore.
-- Automated tests for missing CSRF tokens, cross-origin requests, session persistence in SQLite, and ticket authorization.
+- Audit records for administrator bootstrap and user-role changes, committed atomically with the privilege change.
+- Notification emails omit ticket descriptions and comment bodies; recipients are directed to sign in to view ticket details.
+- Automated tests for missing CSRF tokens, cross-origin requests, session persistence in SQLite, audit records, and ticket authorization.
 
 ## Hosting limitations that remain
 
