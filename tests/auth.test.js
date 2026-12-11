@@ -21,7 +21,7 @@ afterAll(() => {
 });
 
 beforeEach(() => {
-  db.exec("DELETE FROM sessions; DELETE FROM ticket_history; DELETE FROM comments; DELETE FROM tickets; DELETE FROM users;");
+  db.exec("DELETE FROM sessions; DELETE FROM audit_events; DELETE FROM ticket_history; DELETE FROM comments; DELETE FROM tickets; DELETE FROM users;");
 });
 
 describe("Authentication and CSRF protection", () => {
@@ -55,6 +55,7 @@ describe("Authentication and CSRF protection", () => {
     });
     expect(res.status).toBe(200);
     expect(res.body.user.role).toBe("admin");
+    expect(db.prepare("SELECT action FROM audit_events WHERE action = ?").get("admin.bootstrap_completed").action).toBe("admin.bootstrap_completed");
   });
 
   test("bootstrap cannot promote another account after an admin exists", async () => {
