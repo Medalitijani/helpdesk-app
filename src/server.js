@@ -40,6 +40,7 @@ app.use(express.json({ limit: "50kb" }));
 
 app.use(
   session({
+    store: new SQLiteSessionStore(db),
     secret: process.env.SESSION_SECRET,
     resave: false,
     saveUninitialized: false,
@@ -51,6 +52,33 @@ app.use(
     },
   }),
 );
+
+// Synchronizer-token CSRF protection for every state-changing API request.
+app.get("/api/auth/csrf", (req, res) => {
+  if (!req.session.csrfToken) req.session.csrfToken = crypto.randomBytes(32).toString("hex");
+  res.set("Cache-Control", "no-store");
+  res.json({ csrfToken: req.session.csrfToken });
+});
+
+app.use("/api", (req, res, next) => {
+  if (["GET", "HEAD", "OPTIONS"].includes(req.method)) return next();
+  const origin = req.get("origin");
+  if (origin) {
+    try {
+      if (new URL(origin).origin !== `${req.protocol}://${req.get("host")}`) {
+        return res.status(403).json({ error: "Cross-origin request rejected." });
+      }
+    } catch {
+      return res.status(403).json({ error: "Invalid request origin." });
+    }
+  }
+  const supplied = Buffer.from(req.get("x-csrf-token") || "", "utf8");
+  const expected = Buffer.from(req.session.csrfToken || "", "utf8");
+  if (!expected.length || supplied.length !== expected.length || !crypto.timingSafeEqual(supplied, expected)) {
+    return res.status(403).json({ error: "CSRF token missing or invalid." });
+  }
+  next();
+});
 
 app.use(express.static(path.join(__dirname, "..", "public")));
 app.use(
