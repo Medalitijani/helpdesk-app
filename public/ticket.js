@@ -1,18 +1,26 @@
 const $ = (id) => document.getElementById(id);
 
+let csrfToken = null;
+async function refreshCsrfToken() {
+  const response = await fetch("/api/auth/csrf", { cache: "no-store" });
+  const data = await response.json().catch(() => ({}));
+  if (!response.ok || !data.csrfToken) throw new Error("Could not establish a secure request token.");
+  csrfToken = data.csrfToken;
+}
 async function api(url, method = "GET", body) {
+  const verb = method.toUpperCase();
+  const mutating = !["GET", "HEAD", "OPTIONS"].includes(verb);
+  if (mutating && !csrfToken) await refreshCsrfToken();
+  const headers = body ? { "Content-Type": "application/json" } : {};
+  if (mutating) headers["X-CSRF-Token"] = csrfToken;
   const res = await fetch(url, {
-    method,
-    headers: body ? { "Content-Type": "application/json" } : {},
+    method: verb, headers,
     body: body ? JSON.stringify(body) : undefined,
+    credentials: "same-origin",
   });
-
   const data = await res.json().catch(() => ({}));
-
-  if (!res.ok) {
-    throw new Error(data.error || "Request failed.");
-  }
-
+  if (!res.ok) throw new Error(data.error || "Request failed.");
+  if (url === "/api/auth/login" || url === "/api/auth/register") await refreshCsrfToken();
   return data;
 }
 

@@ -2,8 +2,10 @@ require("dotenv").config();
 
 const path = require("path");
 const crypto = require("crypto");
+const { URL } = require("url");
 const express = require("express");
 const session = require("express-session");
+const SQLiteSessionStore = require("./session-store");
 const helmet = require("helmet");
 const rateLimit = require("express-rate-limit");
 const bcrypt = require("bcryptjs");
@@ -39,6 +41,7 @@ app.use(express.json({ limit: "50kb" }));
 
 app.use(
   session({
+    store: new SQLiteSessionStore(db),
     secret: process.env.SESSION_SECRET,
     resave: false,
     saveUninitialized: false,
@@ -50,6 +53,33 @@ app.use(
     },
   }),
 );
+
+// Synchronizer-token CSRF protection for every state-changing API request.
+app.get("/api/auth/csrf", (req, res) => {
+  if (!req.session.csrfToken) req.session.csrfToken = crypto.randomBytes(32).toString("hex");
+  res.set("Cache-Control", "no-store");
+  res.json({ csrfToken: req.session.csrfToken });
+});
+
+app.use("/api", (req, res, next) => {
+  if (["GET", "HEAD", "OPTIONS"].includes(req.method)) return next();
+  const origin = req.get("origin");
+  if (origin) {
+    try {
+      if (new URL(origin).origin !== `${req.protocol}://${req.get("host")}`) {
+        return res.status(403).json({ error: "Cross-origin request rejected." });
+      }
+    } catch {
+      return res.status(403).json({ error: "Invalid request origin." });
+    }
+  }
+  const supplied = Buffer.from(req.get("x-csrf-token") || "", "utf8");
+  const expected = Buffer.from(req.session.csrfToken || "", "utf8");
+  if (!expected.length || supplied.length !== expected.length || !crypto.timingSafeEqual(supplied, expected)) {
+    return res.status(403).json({ error: "CSRF token missing or invalid." });
+  }
+  next();
+});
 
 app.use(express.static(path.join(__dirname, "..", "public")));
 app.use(
@@ -200,7 +230,10 @@ app.post("/api/auth/bootstrap-admin", requireAuth, authLimiter, (req, res) => {
 
     const result = db.prepare("UPDATE users SET role = 'admin' WHERE id = ? AND role = 'user'")
       .run(req.session.user.id);
-    return result.changes === 1;
+    if (result.changes !== 1) return false;
+    db.prepare("INSERT INTO audit_events (actor_user_id, action, target_user_id, details) VALUES (?, ?, ?, ?)")
+      .run(req.session.user.id, "admin.bootstrap_completed", req.session.user.id, JSON.stringify({ role: "admin" }));
+    return true;
   });
   const promoted = promoteFirstAdmin.immediate();
 
@@ -280,7 +313,12 @@ app.patch("/api/users/:id/role", requireAuth, requireAdmin, (req, res) => {
     return res.status(404).json({ error: "User not found." });
   }
 
-  db.prepare("UPDATE users SET role = ? WHERE id = ?").run(role, userId);
+  const updateRole = db.transaction(() => {
+    db.prepare("UPDATE users SET role = ? WHERE id = ?").run(role, userId);
+    db.prepare("INSERT INTO audit_events (actor_user_id, action, target_user_id, details) VALUES (?, ?, ?, ?)")
+      .run(req.session.user.id, "user.role_changed", userId, JSON.stringify({ role }));
+  });
+  updateRole();
 
   res.json({
     message: "User role updated successfully.",
@@ -455,19 +493,17 @@ app.patch("/api/tickets/:id", requireAuth, requireStaff, (req, res) => {
   // Send notifications after the database transaction succeeds.
   if (changes.length > 0) {
     const recipients = db.prepare(
-      `SELECT u.name, u.email, t.title
+      `SELECT u.name, u.email
        FROM tickets t JOIN users u ON u.id = t.created_by
        WHERE t.id = ?`,
     ).get(ticketId);
-    const changedLabels = changes.map((change) =>
-      `${change.field.replace("_", " ")}: ${change.oldValue ?? "empty"} → ${change.newValue ?? "empty"}`,
-    ).join("\n");
+    const changedLabels = changes.map((change) => change.field.replace("_", " ")).join(", ");
 
     if (recipients?.email && changes.some((change) => ["status", "priority"].includes(change.field))) {
       void sendNotification({
         to: recipients.email,
         subject: `Update on helpdesk ticket #${ticketId}`,
-        text: `Hello ${recipients.name}, your ticket "${recipients.title}" has been updated.\n\n${changedLabels}`,
+        text: `Hello ${recipients.name}, ticket #${ticketId} was updated (${changedLabels}). Sign in to the Helpdesk to review the details.`,
       });
     }
 
@@ -478,7 +514,7 @@ app.patch("/api/tickets/:id", requireAuth, requireStaff, (req, res) => {
         void sendNotification({
           to: technician.email,
           subject: `Ticket #${ticketId} assigned to you`,
-          text: `Hello ${technician.name}, ticket "${recipients.title}" has been assigned to you.\n\n${changedLabels}`,
+          text: `Hello ${technician.name}, ticket #${ticketId} was assigned to you. Sign in to the Helpdesk to review the details.`,
         });
       }
     }
@@ -538,14 +574,14 @@ app.post("/api/tickets", requireAuth, (req, res) => {
     void sendNotification({
       to: requester.email,
       subject: `Your helpdesk ticket #${ticketId} was created`,
-      text: `Hello ${requester.name}, your ticket "${title}" was created successfully. Our support team will review it shortly.`,
+      text: `Hello ${requester.name}, ticket #${ticketId} was created successfully. Sign in to the Helpdesk to review its details.`,
     });
   }
   if (staffEmails.length) {
     void sendNotification({
       to: staffEmails,
       subject: `New helpdesk ticket #${ticketId}`,
-      text: `A new ticket was submitted by ${requester?.name || "a user"}.\n\nTitle: ${title}\nPriority: ${priority}\nDescription: ${description}`,
+      text: `A new ticket (#${ticketId}) was submitted. Sign in to the Helpdesk to review its details.`,
     });
   }
 
@@ -817,7 +853,7 @@ app.post("/api/tickets/:id/comments", requireAuth, (req, res) => {
 
   // Notify the other side of the conversation; never email the author.
   const ticketInfo = db.prepare(
-    `SELECT t.id, t.title, t.created_by, t.assigned_to,
+    `SELECT t.id, t.created_by, t.assigned_to,
             owner.name AS owner_name, owner.email AS owner_email
      FROM tickets t JOIN users owner ON owner.id = t.created_by
      WHERE t.id = ?`,
@@ -839,7 +875,7 @@ app.post("/api/tickets/:id/comments", requireAuth, (req, res) => {
     void sendNotification({
       to: recipients.map((person) => person.email),
       subject: `New comment on helpdesk ticket #${ticketId}`,
-      text: `A new comment was added by ${user.name} to ticket "${ticketInfo.title}".\n\nComment: ${message}`,
+      text: `A new comment was added to ticket #${ticketId}. Sign in to the Helpdesk to review it.`,
     });
   }
 

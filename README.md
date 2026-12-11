@@ -155,7 +155,7 @@ Please note:
 - The free instance sleeps after a period of inactivity, so the first visit can take around 50 seconds to load.
 - Data is stored in a local SQLite file on the free plan. It may be erased when the service restarts or is redeployed. Persistent storage would require a paid disk or a hosted database such as PostgreSQL.
 - **Public-demo security note:** public registration creates only standard user accounts. Administrator creation requires an authenticated account and the private `ADMIN_BOOTSTRAP_TOKEN`, and is refused once an administrator exists. Keep this token out of the repository and remove it from the hosting environment after initial setup. This does not by itself make the demo production-ready; do not enter real personal or support data.
-- The app uses the default in-process session store provided by `express-session`; sessions are not durable across restarts and this store is not suitable for a production multi-instance deployment. Use a persistent session store for production.
+- Express sessions use a SQLite-backed store instead of the in-memory default. Sessions survive process restarts only when the SQLite database file is on durable storage. The connected Render Free service has an ephemeral filesystem, so its database and sessions are not durable across restarts or redeploys.
 - Create accounts only for demonstration. Public registration always creates a standard user; provision the first administrator with the one-time bootstrap procedure described above.
 
 ## Roles
@@ -179,6 +179,7 @@ Access rules are enforced on the server. Hiding a button in the interface is nev
 | POST   | `/api/auth/login`                 | Public                     |
 | POST   | `/api/auth/logout`                | Logged in                  |
 | GET    | `/api/auth/me`                    | Public                     |
+| GET    | `/api/auth/csrf`                   | Public; issues session-bound CSRF token |
 | GET    | `/api/categories`                 | Logged in                  |
 | POST   | `/api/tickets`                    | Logged in                  |
 | GET    | `/api/tickets`                    | Own tickets, or all (staff)|
@@ -197,14 +198,17 @@ Access rules are enforced on the server. Hiding a button in the interface is nev
 
 ## Database
 
-Six tables: `users`, `categories`, `tickets`, `comments`, `ticket_history`, and the indexes on the most queried columns.
+Seven tables: `users`, `categories`, `tickets`, `comments`, `ticket_history`, `sessions`, and `audit_events`, with supporting indexes.
 
-The canonical database definition is maintained in [`src/sql/schema.sql`](src/sql/schema.sql). It defines the users, categories, tickets, comments, and ticket-history tables, together with the supporting indexes.
+The canonical database definition is maintained in [`src/sql/schema.sql`](src/sql/schema.sql). It defines users, categories, tickets, comments, ticket history, server-side sessions, and supporting indexes.
 
 ## Security choices
 
 - **Passwords** are hashed with bcrypt, 12 salt rounds. They are never stored or returned in plain text.
-- **Sessions** are regenerated at login to prevent session fixation. Cookies are `HttpOnly`, `SameSite=Lax`, and `Secure` in production, with an 8-hour lifetime.
+- **Sessions** are regenerated at login to prevent session fixation. Session records are stored by the custom SQLite session store. Cookies are `HttpOnly`, `SameSite=Lax`, and `Secure` in production, with an 8-hour lifetime.
+- **CSRF**: every state-changing API request requires a session-bound synchronizer token in the `X-CSRF-Token` header. A supplied cross-origin `Origin` is rejected.
+- **Audit trail**: administrator bootstrap and user-role changes are recorded in `audit_events` within the same database transaction as the privilege change.
+- **Email privacy**: notifications identify the ticket and ask recipients to sign in; ticket descriptions and comment bodies are not included in notification emails.
 - **SQL injection:** every query uses bound parameters. User input is never concatenated into SQL.
 - **Authorisation** is checked on the server for every route. A user can never read or change another user's ticket.
 - **Input validation** on all write routes: lengths, allowed values for status and priority, and existence checks for foreign keys.
@@ -229,7 +233,7 @@ A GitHub Actions workflow runs the test suite and ESLint on pushes and pull requ
 npm test
 ```
 
-The tests use a separate database file (`tests/test.db`), so real data is never touched. They cover registration and login, the explicit administrator-bootstrap flow, ticket creation, access rules between users, and permission checks on staff-only routes.
+The tests use a separate database file (`tests/test.db`), so real data is never touched. They cover registration and login, administrator bootstrap, CSRF token enforcement, cross-origin rejection, SQLite session records, ticket creation, access rules between users, and staff-only permissions.
 
 ## Code quality
 
@@ -240,9 +244,9 @@ npm run format    # Prettier
 
 ## Known limitations and next steps
 
-- **CSRF protection:** the `SameSite=Lax` cookie provides a browser-level mitigation, but a dedicated CSRF token or strict same-origin request validation is not implemented. Treat this as a required hardening item before handling real user data.
+- **Hosting durability:** the connected Render Free service uses an ephemeral filesystem. Although sessions are now stored in SQLite, the database file is not durable across restarts/redeploys on that plan. Do not use the live demo for real tickets or personal data. Attach a supported persistent disk and set `DB_FILE` to its mount path, or migrate to a managed database before real use.
 - **Administrator bootstrap:** public registration never grants admin privileges. The first admin must be provisioned with the private `ADMIN_BOOTSTRAP_TOKEN` while signed in; bootstrap is refused once an admin exists. Protect and remove the token after setup.
-- **Session persistence:** the default `express-session` MemoryStore is used. It is intended for development, loses sessions on restart, and must be replaced for production.
+- **SQLite scope:** keep the SQLite deployment single-instance. Multiple app instances require a shared database and compatible shared session store.
 - **Database:** SQLite suits a single-server demo. A production deployment with several instances would need PostgreSQL.
 - **Notifications:** optional email alerts are sent through Resend when tickets are created, assigned, updated, or commented on. Configure `RESEND_API_KEY` and `MAIL_FROM` to enable delivery.
 - **Attachments:** tickets cannot yet include files.

@@ -57,3 +57,25 @@ CREATE INDEX IF NOT EXISTS idx_comments_ticket     ON comments(ticket_id);
 INSERT OR IGNORE INTO categories (name) VALUES
   ('Hardware'), ('Software'), ('Network'),
   ('Account / Access'), ('Email'), ('Other');
+
+
+-- Persistent server-side sessions (SQLite file must be on durable storage).
+CREATE TABLE IF NOT EXISTS sessions (
+  sid TEXT PRIMARY KEY,
+  expires INTEGER NOT NULL,
+  data TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_sessions_expires ON sessions(expires);
+
+
+-- Security-relevant administrative actions for traceability.
+CREATE TABLE IF NOT EXISTS audit_events (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  actor_user_id INTEGER NOT NULL REFERENCES users(id),
+  action TEXT NOT NULL,
+  target_user_id INTEGER REFERENCES users(id),
+  details TEXT NOT NULL DEFAULT '{}',
+  created_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+CREATE INDEX IF NOT EXISTS idx_audit_events_created_at ON audit_events(created_at);
+CREATE INDEX IF NOT EXISTS idx_audit_events_actor ON audit_events(actor_user_id);
