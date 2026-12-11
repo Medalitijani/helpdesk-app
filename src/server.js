@@ -239,6 +239,8 @@ app.post("/api/auth/bootstrap-admin", requireAuth, authLimiter, (req, res) => {
   }
 
   req.session.user.role = "admin";
+  db.prepare("INSERT INTO audit_events (actor_user_id, action, target_user_id, details) VALUES (?, ?, ?, ?)")
+    .run(req.session.user.id, "admin.bootstrap_completed", req.session.user.id, JSON.stringify({ role: "admin" }));
   res.json({ message: "Administrator access enabled for this account.", user: req.session.user });
 });
 
@@ -311,6 +313,8 @@ app.patch("/api/users/:id/role", requireAuth, requireAdmin, (req, res) => {
   }
 
   db.prepare("UPDATE users SET role = ? WHERE id = ?").run(role, userId);
+  db.prepare("INSERT INTO audit_events (actor_user_id, action, target_user_id, details) VALUES (?, ?, ?, ?)")
+    .run(req.session.user.id, "user.role_changed", userId, JSON.stringify({ role }));
 
   res.json({
     message: "User role updated successfully.",
@@ -485,19 +489,17 @@ app.patch("/api/tickets/:id", requireAuth, requireStaff, (req, res) => {
   // Send notifications after the database transaction succeeds.
   if (changes.length > 0) {
     const recipients = db.prepare(
-      `SELECT u.name, u.email, t.title
+      `SELECT u.name, u.email
        FROM tickets t JOIN users u ON u.id = t.created_by
        WHERE t.id = ?`,
     ).get(ticketId);
-    const changedLabels = changes.map((change) =>
-      `${change.field.replace("_", " ")}: ${change.oldValue ?? "empty"} → ${change.newValue ?? "empty"}`,
-    ).join("\n");
+    const changedLabels = changes.map((change) => change.field.replace("_", " ")).join(", ");
 
     if (recipients?.email && changes.some((change) => ["status", "priority"].includes(change.field))) {
       void sendNotification({
         to: recipients.email,
         subject: `Update on helpdesk ticket #${ticketId}`,
-        text: `Hello ${recipients.name}, your ticket "${recipients.title}" has been updated.\n\n${changedLabels}`,
+        text: `Hello ${recipients.name}, ticket #${ticketId} was updated (${changedLabels}). Sign in to the Helpdesk to review the details.`,
       });
     }
 
@@ -508,7 +510,7 @@ app.patch("/api/tickets/:id", requireAuth, requireStaff, (req, res) => {
         void sendNotification({
           to: technician.email,
           subject: `Ticket #${ticketId} assigned to you`,
-          text: `Hello ${technician.name}, ticket "${recipients.title}" has been assigned to you.\n\n${changedLabels}`,
+          text: `Hello ${technician.name}, ticket #${ticketId} was assigned to you. Sign in to the Helpdesk to review the details.`,
         });
       }
     }
@@ -568,14 +570,14 @@ app.post("/api/tickets", requireAuth, (req, res) => {
     void sendNotification({
       to: requester.email,
       subject: `Your helpdesk ticket #${ticketId} was created`,
-      text: `Hello ${requester.name}, your ticket "${title}" was created successfully. Our support team will review it shortly.`,
+      text: `Hello ${requester.name}, ticket #${ticketId} was created successfully. Sign in to the Helpdesk to review its details.`,
     });
   }
   if (staffEmails.length) {
     void sendNotification({
       to: staffEmails,
       subject: `New helpdesk ticket #${ticketId}`,
-      text: `A new ticket was submitted by ${requester?.name || "a user"}.\n\nTitle: ${title}\nPriority: ${priority}\nDescription: ${description}`,
+      text: `A new ticket (#${ticketId}) was submitted. Sign in to the Helpdesk to review its details.`,
     });
   }
 
@@ -869,7 +871,7 @@ app.post("/api/tickets/:id/comments", requireAuth, (req, res) => {
     void sendNotification({
       to: recipients.map((person) => person.email),
       subject: `New comment on helpdesk ticket #${ticketId}`,
-      text: `A new comment was added by ${user.name} to ticket "${ticketInfo.title}".\n\nComment: ${message}`,
+      text: `A new comment was added to ticket #${ticketId}. Sign in to the Helpdesk to review it.`,
     });
   }
 
